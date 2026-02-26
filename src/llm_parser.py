@@ -12,14 +12,15 @@ from openai import OpenAI
 from src.config import PROJECT_ROOT
 
 PROMPT_PATH = PROJECT_ROOT / "prompts" / "lineup_extraction.txt"
+PROMPT_PLAIN_PATH = PROJECT_ROOT / "prompts" / "lineup_extraction_plain.txt"
 MODEL = "gpt-4.1-mini"  # vision-capable; fallback to gpt-4o-mini if unavailable
 
 
-def _load_prompt() -> str:
+def _load_prompt(path: Path = PROMPT_PATH) -> str:
     """Load prompt file contents."""
-    if not PROMPT_PATH.exists():
-        raise FileNotFoundError(f"Prompt file not found: {PROMPT_PATH}")
-    return PROMPT_PATH.read_text(encoding="utf-8")
+    if not path.exists():
+        raise FileNotFoundError(f"Prompt file not found at {path}")
+    return path.read_text(encoding="utf-8")
 
 
 def _download_image(url: str) -> bytes | None:
@@ -95,6 +96,37 @@ def _build_message_content(
     return parts
 
 
+def _build_message_content_plain(
+    team: str,
+    tweets: list[dict[str, Any]],
+    games: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Build OpenAI message content for plain-text output."""
+    prompt = _load_prompt(PROMPT_PLAIN_PATH)
+    games_desc = "\n".join(
+        f"- {g['away_team']} @ {g['home_team']}" for g in games
+    )
+    parts: list[dict[str, Any]] = [
+        {
+            "type": "text",
+            "text": f"{prompt}\n\n---\nGAMES TODAY:\n{games_desc}\n\n---\nTWEETS (team: {team}, most recent first):\n---\n",
+        }
+    ]
+
+    for tweet in tweets:
+        text_block, img_blocks = _build_tweet_block(tweet)
+        parts.append({"type": "text", "text": f"\n{text_block}\n"})
+        parts.extend(img_blocks)
+
+    parts.append(
+        {
+            "type": "text",
+            "text": "\n---\nExtract lineup information from the above tweets. Use the format specified in the prompt.",
+        }
+    )
+    return parts
+
+
 def parse_tweets_for_team(
     team: str,
     tweets: list[dict[str, Any]],
@@ -152,3 +184,41 @@ def parse_tweets_for_team(
             "defense_pairs": None,
             "pp_units": None,
         }
+
+
+def parse_tweets_for_team_plain(
+    team: str,
+    tweets: list[dict[str, Any]],
+    games: list[dict[str, Any]],
+) -> str:
+    """
+    Parse tweets and return plain-text lineup summary.
+    Uses lineup_extraction_plain.txt prompt.
+    """
+    if not tweets:
+        return f"No tweets for {team}."
+
+    api_key = os.environ.get("OPENAI_API_KEY")
+    if not api_key:
+        raise ValueError("OPENAI_API_KEY not set")
+
+    client = OpenAI(api_key=api_key)
+    content = _build_message_content_plain(team, tweets, games)
+
+    try:
+        resp = client.chat.completions.create(
+            model=MODEL,
+            messages=[{"role": "user", "content": content}],
+        )
+    except Exception as e:
+        err_str = str(e).lower()
+        if "model" in err_str or "does not exist" in err_str or "invalid" in err_str:
+            resp = client.chat.completions.create(
+                model="gpt-4o-mini",
+                messages=[{"role": "user", "content": content}],
+            )
+        else:
+            raise
+
+    raw = resp.choices[0].message.content
+    return raw.strip() if raw else f"No lineup information extracted for {team}."

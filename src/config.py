@@ -1,12 +1,36 @@
 """Configuration loader - env vars, lists_mapped.json."""
 
 import json
+import os
 from pathlib import Path
 
 from dotenv import load_dotenv
 
 # Project root (directory containing lists_mapped.json)
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+
+def get_browser_user_data_dir() -> Path:
+    """Path for persistent browser profile (login persists across runs)."""
+    path = os.environ.get("BROWSER_USER_DATA_DIR")
+    if path:
+        return Path(path).expanduser().resolve()
+    return (PROJECT_ROOT / ".browser_profile").resolve()
+
+
+def get_browser_headless() -> bool:
+    """Whether to run browser in headless mode. Default False."""
+    val = os.environ.get("BROWSER_HEADLESS", "false").lower()
+    return val in ("true", "1", "yes")
+
+
+def get_max_tweets_per_list() -> int:
+    """Max tweets to scrape per list. Default 40."""
+    val = os.environ.get("MAX_TWEETS_PER_LIST", "40")
+    try:
+        return max(1, int(val))
+    except ValueError:
+        return 40
 
 
 def load_env() -> None:
