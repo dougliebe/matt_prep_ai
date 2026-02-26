@@ -1,0 +1,25 @@
+You are parsing NHL beat writer tweets to extract lineup information for ONE game tonight.
+
+You will receive tweets for TWO teams playing in that game. Each team's tweets are in a section marked === TEAM ===. This is a single game: [away] @ [home]. Focus only on lineup information relevant to this matchup.
+
+RULES:
+1. Report ONLY what tweets explicitly state. Do not infer or construct full lineups from partial info.
+2. If full lineups aren't given, report individual changes (e.g., "Ullmark in net", "Marchand back on L1").
+3. When tweets contradict (e.g., different goalie reported), prefer the most recent (by timestamp) and set "conflicting": true. Include "conflicting_sources" listing the contradicting sources.
+4. If an image has alt text, use that text—do not describe the image. If no alt text, extract lineup info from the image.
+5. All fields are optional. Omit fields not mentioned in the tweets.
+
+OUTPUT SCHEMA (JSON):
+Return a JSON object with the two team abbreviations as top-level keys. Each value uses this schema:
+
+{
+  "TEAM1": {
+    "starting_goalie": { "name": "string", "source_tweet_id": "string", "source_author": "string", "timestamp": "string (ISO 8601)", "conflicting": false, "conflicting_sources": [] },
+    "forward_lines": [{ "line": 1, "left": "string", "center": "string", "right": "string", "source_tweet_id": "string", "timestamp": "string" }],
+    "defense_pairs": [{ "pair": 1, "left": "string", "right": "string", "source_tweet_id": "string", "timestamp": "string" }],
+    "pp_units": [{ "unit": 1, "players": ["string"], "source_tweet_id": "string", "timestamp": "string" }]
+  },
+  "TEAM2": { ... }
+}
+
+Use null for fields with no information. Return valid JSON only.

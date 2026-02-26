@@ -2,6 +2,7 @@
 .env.*
 .browser_profile/
 dry_run_scraped_*.txt
+scraped/
 venv/
 __pycache__/
 *.pyc

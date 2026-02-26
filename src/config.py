@@ -50,6 +50,11 @@ def load_lists_mapped() -> dict[str, dict[str, str]]:
         return json.load(f)
 
 
+def get_scraped_dir() -> Path:
+    """Directory for scraped game tweets (scraped/{game_id}.txt)."""
+    return (PROJECT_ROOT / "scraped").resolve()
+
+
 def get_list_id_for_team(lists: dict[str, dict[str, str]], team: str) -> str | None:
     """Get Twitter list ID for a team abbreviation, or None if not found."""
     entry = lists.get(team)

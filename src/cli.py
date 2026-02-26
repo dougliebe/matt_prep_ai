@@ -3,11 +3,13 @@
 import argparse
 import json
 import sys
-from datetime import date, datetime, timezone, timedelta
+from concurrent.futures import Future, ThreadPoolExecutor
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from src.config import (
     PROJECT_ROOT,
+    get_scraped_dir,
     load_env,
     load_lists_mapped,
     get_list_id_for_team,
@@ -16,9 +18,26 @@ from src.config import (
     get_max_tweets_per_list,
 )
 from src.nhl_schedule import get_games_for_date
-from src.browser_scraper import run_browser_scraper
-from src.llm_parser import parse_tweets_for_team, parse_tweets_for_team_plain
-from src.lineup_aggregator import build_output
+from src.browser_scraper import run_browser_scraper, run_browser_scraper_pipelined
+from src.llm_parser import (
+    parse_tweets_for_game_plain,
+    parse_tweets_for_team_plain,
+)
+
+
+def _format_game_tweets(away: str, home: str, away_tweets: list, home_tweets: list) -> str:
+    """Format game tweets for file storage (same format as dry_run_scraped)."""
+    lines: list[str] = []
+    for team, tweets in [(away, away_tweets), (home, home_tweets)]:
+        if not tweets:
+            lines.append(f"=== {team} (0 tweets) ===\n")
+            continue
+        lines.append(f"=== {team} ({len(tweets)} tweets) ===\n")
+        for tweet in tweets:
+            lines.append(f"[{tweet.get('created_at', '')}] {tweet.get('author', '')} (id={tweet.get('id', '')})")
+            lines.append(tweet.get("text", ""))
+            lines.append("")
+    return "\n".join(lines)
 
 
 def _parse_scraped_txt(path: Path) -> dict[str, list[dict[str, str]]]:
@@ -97,6 +116,20 @@ def main() -> int:
         help="Run LLM on scraped .txt file from --dry-run (e.g. dry_run_scraped_2026-02-27.txt). No scraping.",
     )
     parser.add_argument(
+        "--game",
+        type=int,
+        metavar="GAME_ID",
+        default=None,
+        help="Test single game: scrape both teams, save to scraped/, run LLM (plain output). Requires date.",
+    )
+    parser.add_argument(
+        "--game-llm",
+        type=str,
+        metavar="FILE",
+        default=None,
+        help="Run LLM on scraped game file (e.g. scraped/2025020930.txt). No scraping. Output is plain text.",
+    )
+    parser.add_argument(
         "--since",
         type=str,
         default=None,
@@ -111,6 +144,16 @@ def main() -> int:
         "--debug",
         action="store_true",
         help="Print debug info (selector used, article count)",
+    )
+    parser.add_argument(
+        "--games-only",
+        action="store_true",
+        help="Print game IDs and matchups for the date, then exit. No scraping or LLM.",
+    )
+    parser.add_argument(
+        "--llm-only",
+        action="store_true",
+        help="Run LLM on scraped game files only. No scraping. Uses scraped/{game_id}.txt for each game on the date.",
     )
     args = parser.parse_args()
 
@@ -134,6 +177,69 @@ def main() -> int:
             print(json_str)
         return 0
 
+    # --games-only: print game IDs and matchups, then exit
+    if args.games_only:
+        for g in games:
+            print(f"{g['game_id']}\t{g['away_team']} @ {g['home_team']}")
+        return 0
+
+    # --llm-only: run LLM on all scraped game files for the date, no scraping
+    if args.llm_only:
+        scraped_dir = get_scraped_dir()
+        plain_outputs: list[str] = []
+        for g in games:
+            game_id = g.get("game_id")
+            if game_id is None:
+                continue
+            scraped_path = scraped_dir / f"{game_id}.txt"
+            if not scraped_path.exists():
+                print(f"Skipping game {game_id} ({g['away_team']} @ {g['home_team']}): no scraped file", file=sys.stderr)
+                continue
+            tweets_by_team = _parse_scraped_txt(scraped_path)
+            teams = list(tweets_by_team.keys())
+            if len(teams) < 2:
+                print(f"Skipping game {game_id}: file has < 2 teams", file=sys.stderr)
+                continue
+            away, home = teams[0], teams[1]
+            print(f"Running LLM for game {game_id}: {away} @ {home}", file=sys.stderr)
+            plain_outputs.append(
+                parse_tweets_for_game_plain(
+                    away, home, tweets_by_team[away], tweets_by_team[home]
+                )
+            )
+        result = "\n\n".join(plain_outputs)
+        if args.output:
+            Path(args.output).write_text(result, encoding="utf-8")
+            print(f"Output written to {args.output}", file=sys.stderr)
+        else:
+            print(result)
+        return 0
+
+    # --game-llm FILE: run LLM on scraped game file, no scraping
+    if args.game_llm:
+        scraped_path = Path(args.game_llm)
+        if not scraped_path.exists():
+            print(f"File not found: {scraped_path}", file=sys.stderr)
+            return 1
+        tweets_by_team = _parse_scraped_txt(scraped_path)
+        teams = list(tweets_by_team.keys())
+        if len(teams) < 2:
+            print(
+                f"Game file must have 2 teams (found {len(teams)}). Format: === TEAM (N tweets) ===",
+                file=sys.stderr,
+            )
+            return 1
+        away, home = teams[0], teams[1]
+        plain_output = parse_tweets_for_game_plain(
+            away, home, tweets_by_team[away], tweets_by_team[home]
+        )
+        if args.output:
+            Path(args.output).write_text(plain_output, encoding="utf-8")
+            print(f"Plain-text output written to {args.output}", file=sys.stderr)
+        else:
+            print(plain_output)
+        return 0
+
     # --dry-run-llm FILE: run LLM on scraped .txt file, no scraping
     if args.dry_run_llm:
         scraped_path = Path(args.dry_run_llm)
@@ -154,6 +260,54 @@ def main() -> int:
             print(plain_output)
         return 0
 
+    # --game GAME_ID: test single game - scrape both teams, save to scraped/, run LLM (plain)
+    if args.game is not None:
+        game_match = next((g for g in games if g.get("game_id") == args.game), None)
+        if not game_match:
+            print(f"Game {args.game} not found for date {target_date}", file=sys.stderr)
+            return 1
+        away = game_match["away_team"]
+        home = game_match["home_team"]
+        list_ids_game = {t: get_list_id_for_team(lists, t) for t in [away, home]}
+        list_ids_game = {t: lid for t, lid in list_ids_game.items() if lid}
+        if len(list_ids_game) < 2:
+            print(f"Missing list IDs for {away} or {home}", file=sys.stderr)
+            return 1
+        since_game = datetime.combine(target_date, datetime.min.time()).replace(
+            tzinfo=timezone.utc
+        )
+        headless = args.headless or get_browser_headless()
+        user_data_dir = get_browser_user_data_dir()
+        max_tweets = get_max_tweets_per_list()
+        print(f"Testing game {args.game}: {away} @ {home}", file=sys.stderr)
+        tweets_by_team = run_browser_scraper(
+            user_data_dir=user_data_dir,
+            headless=headless,
+            list_ids_by_team=list_ids_game,
+            max_tweets_per_list=max_tweets,
+            since=since_game,
+            debug=args.debug,
+        )
+        away_tweets = tweets_by_team.get(away, [])
+        home_tweets = tweets_by_team.get(home, [])
+        scraped_dir = get_scraped_dir()
+        scraped_dir.mkdir(parents=True, exist_ok=True)
+        scraped_path = scraped_dir / f"{args.game}.txt"
+        scraped_path.write_text(
+            _format_game_tweets(away, home, away_tweets, home_tweets),
+            encoding="utf-8",
+        )
+        print(f"Saved tweets to {scraped_path}", file=sys.stderr)
+        plain_output = parse_tweets_for_game_plain(
+            away, home, away_tweets, home_tweets
+        )
+        if args.output:
+            Path(args.output).write_text(plain_output, encoding="utf-8")
+            print(f"Plain-text output written to {args.output}", file=sys.stderr)
+        else:
+            print(plain_output)
+        return 0
+
     # Collect unique teams and their list IDs
     teams_needed: set[str] = set()
     for g in games:
@@ -167,7 +321,7 @@ def main() -> int:
             list_ids[t] = lid
 
     # Cutoff: tweets older than this are ignored; stop scrolling when we hit one.
-    # If game is >24h away, use last hour only (fallback for future-date testing).
+    # Use start of the game's calendar day (e.g. Feb 26 → tweets from Feb 26 only).
     if args.since:
         try:
             since = datetime.fromisoformat(args.since.replace("Z", "+00:00"))
@@ -177,17 +331,7 @@ def main() -> int:
             print("Invalid --since format; use ISO 8601 (e.g. 2025-02-25T12:00:00Z)", file=sys.stderr)
             return 1
     else:
-        game_times = [
-            datetime.fromisoformat(g["game_date"].replace("Z", "+00:00"))
-            for g in games
-            if g.get("game_date")
-        ]
-        earliest_game = min(game_times) if game_times else datetime.now(timezone.utc)
-        now = datetime.now(timezone.utc)
-        if (earliest_game - now).total_seconds() > 24 * 3600:
-            since = now - timedelta(hours=1)
-        else:
-            since = earliest_game - timedelta(hours=24)
+        since = datetime.combine(target_date, datetime.min.time()).replace(tzinfo=timezone.utc)
 
     # Fetch tweets per team via browser scraper (sequential for rate-limit safety)
     teams_list = sorted(list_ids.keys())
@@ -210,20 +354,55 @@ def main() -> int:
         since_for_scrape = since
         max_tweets_for_scrape = max_tweets
 
-    tweets_by_team = run_browser_scraper(
-        user_data_dir=user_data_dir,
-        headless=headless,
-        list_ids_by_team=list_ids_to_scrape,
-        max_tweets_per_list=max_tweets_for_scrape,
-        since=since_for_scrape,
-        debug=args.debug,
-    )
-
-    # Dry run: fill in 0 for teams we didn't scrape
     if args.dry_run:
+        tweets_by_team = run_browser_scraper(
+            user_data_dir=user_data_dir,
+            headless=headless,
+            list_ids_by_team=list_ids_to_scrape,
+            max_tweets_per_list=max_tweets_for_scrape,
+            since=since_for_scrape,
+            debug=args.debug,
+        )
         for team in list_ids:
             if team not in tweets_by_team:
                 tweets_by_team[team] = []
+    else:
+        plain_outputs: list[str] = []
+        futures: list[tuple[dict, Future]] = []
+
+        scraped_dir = get_scraped_dir()
+        scraped_dir.mkdir(parents=True, exist_ok=True)
+
+        with ThreadPoolExecutor(max_workers=10) as executor:
+            def on_game_ready(game: dict, away_tweets: list, home_tweets: list) -> None:
+                away = game["away_team"]
+                home = game["home_team"]
+                game_id = game.get("game_id")
+                if game_id is not None:
+                    scraped_path = scraped_dir / f"{game_id}.txt"
+                    scraped_path.write_text(
+                        _format_game_tweets(away, home, away_tweets, home_tweets),
+                        encoding="utf-8",
+                    )
+                    print(f"Saved tweets to {scraped_path}", file=sys.stderr)
+                fut = executor.submit(
+                    parse_tweets_for_game_plain, away, home, away_tweets, home_tweets
+                )
+                futures.append((game, fut))
+
+            run_browser_scraper_pipelined(
+                user_data_dir=user_data_dir,
+                headless=headless,
+                games=games,
+                list_ids_by_team=list_ids,
+                max_tweets_per_list=max_tweets_for_scrape,
+                since=since_for_scrape,
+                on_game_ready=on_game_ready,
+                debug=args.debug,
+            )
+
+            for game, fut in futures:
+                plain_outputs.append(fut.result())
 
     if args.dry_run:
         out = {
@@ -254,22 +433,11 @@ def main() -> int:
             print(f"Scraped text written to {scraped_path}", file=sys.stderr)
         return 0
 
-    # Parse each team's tweets
-    lineups_by_team: dict[str, dict] = {}
-    for team, tweets in tweets_by_team.items():
-        lineups_by_team[team] = parse_tweets_for_team(team, tweets)
-
-    result = build_output(
-        target_date.isoformat(),
-        games,
-        lineups_by_team,
-    )
-
-    json_str = json.dumps(result, indent=2)
+    plain_result = "\n\n".join(plain_outputs)
     if args.output:
-        open(args.output, "w", encoding="utf-8").write(json_str)
+        Path(args.output).write_text(plain_result, encoding="utf-8")
     else:
-        print(json_str)
+        print(plain_result)
 
     return 0
 

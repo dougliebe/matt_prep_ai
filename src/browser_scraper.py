@@ -296,3 +296,108 @@ def fetch_tweets_for_teams(
         page.close()
 
     return result
+
+
+def fetch_tweets_for_games_pipelined(
+    context: Any,
+    games: list[dict[str, Any]],
+    list_ids_by_team: dict[str, str],
+    max_tweets_per_list: int,
+    since: datetime | None = None,
+    on_game_ready: Any = None,
+    delay_between_lists: float = DELAY_BETWEEN_LISTS,
+    debug: bool = False,
+) -> None:
+    """
+    Iterate games, scrape away and home lists (cache per team), call
+    on_game_ready(game, away_tweets, home_tweets) after each game.
+    """
+    if not on_game_ready:
+        return
+    tweets_cache: dict[str, list[dict[str, Any]]] = {}
+    page = context.new_page()
+    scrapes_done = 0
+    try:
+        for game in games:
+            away = game.get("away_team", "")
+            home = game.get("home_team", "")
+            if not away or not home:
+                continue
+            if away not in tweets_cache:
+                if scrapes_done > 0:
+                    page.wait_for_timeout(int(delay_between_lists * 1000))
+                list_id = list_ids_by_team.get(away)
+                if list_id:
+                    try:
+                        tweets_cache[away] = scrape_list_tweets(
+                            page, list_id, max_tweets_per_list, since=since, debug=debug
+                        )
+                    except Exception as e:
+                        print(f"Warning: failed to scrape list for {away}: {e}", file=sys.stderr)
+                        tweets_cache[away] = []
+                else:
+                    tweets_cache[away] = []
+                scrapes_done += 1
+            if home not in tweets_cache:
+                if scrapes_done > 0:
+                    page.wait_for_timeout(int(delay_between_lists * 1000))
+                list_id = list_ids_by_team.get(home)
+                if list_id:
+                    try:
+                        tweets_cache[home] = scrape_list_tweets(
+                            page, list_id, max_tweets_per_list, since=since, debug=debug
+                        )
+                    except Exception as e:
+                        print(f"Warning: failed to scrape list for {home}: {e}", file=sys.stderr)
+                        tweets_cache[home] = []
+                else:
+                    tweets_cache[home] = []
+                scrapes_done += 1
+            on_game_ready(game, tweets_cache[away], tweets_cache[home])
+    finally:
+        page.close()
+
+
+def run_browser_scraper_pipelined(
+    user_data_dir: Path,
+    headless: bool,
+    games: list[dict[str, Any]],
+    list_ids_by_team: dict[str, str],
+    max_tweets_per_list: int,
+    since: datetime | None = None,
+    on_game_ready: Any = None,
+    delay_between_lists: float = DELAY_BETWEEN_LISTS,
+    debug: bool = False,
+) -> None:
+    """
+    Launch browser, run fetch_tweets_for_games_pipelined with on_game_ready callback.
+    """
+    with sync_playwright() as p:
+        for channel in ("chrome", "msedge", None):
+            try:
+                kwargs = dict(
+                    user_data_dir=str(user_data_dir),
+                    headless=headless,
+                    args=["--disable-blink-features=AutomationControlled"],
+                )
+                if channel:
+                    kwargs["channel"] = channel
+                context = p.chromium.launch_persistent_context(**kwargs)
+                break
+            except Exception:
+                if channel is None:
+                    raise
+                continue
+        try:
+            fetch_tweets_for_games_pipelined(
+                context,
+                games,
+                list_ids_by_team,
+                max_tweets_per_list,
+                since=since,
+                on_game_ready=on_game_ready,
+                delay_between_lists=delay_between_lists,
+                debug=debug,
+            )
+        finally:
+            context.close()
