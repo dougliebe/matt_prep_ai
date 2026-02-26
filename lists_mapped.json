@@ -1,0 +1,130 @@
+{
+  "ANA": {
+    "list_id": "817913064934744064",
+    "list_name": "ANA"
+  },
+  "BOS": {
+    "list_id": "817915165480026112",
+    "list_name": "BOS"
+  },
+  "BUF": {
+    "list_id": "817920263258046466",
+    "list_name": "BUF"
+  },
+  "CAR": {
+    "list_id": "817921120141721600",
+    "list_name": "CAR"
+  },
+  "CBJ": {
+    "list_id": "817931422086336512",
+    "list_name": "CBJ"
+  },
+  "CGY": {
+    "list_id": "817931994780860416",
+    "list_name": "CGY"
+  },
+  "CHI": {
+    "list_id": "817932465486622724",
+    "list_name": "CHI"
+  },
+  "COL": {
+    "list_id": "817934890427711488",
+    "list_name": "COL"
+  },
+  "DAL": {
+    "list_id": "817935495623745536",
+    "list_name": "DAL"
+  },
+  "DET": {
+    "list_id": "817936420295835653",
+    "list_name": "DET"
+  },
+  "EDM": {
+    "list_id": "817941767937019904",
+    "list_name": "EDM"
+  },
+  "FLA": {
+    "list_id": "817942399683100672",
+    "list_name": "FLA"
+  },
+  "LA": {
+    "list_id": "817943174240989184",
+    "list_name": "LA"
+  },
+  "MIN": {
+    "list_id": "817945049845682178",
+    "list_name": "MIN"
+  },
+  "MTL": {
+    "list_id": "817945480185446400",
+    "list_name": "MTL"
+  },
+  "NJ": {
+    "list_id": "817946568322072576",
+    "list_name": "NJ"
+  },
+  "NSH": {
+    "list_id": "817947092450705409",
+    "list_name": "NSH"
+  },
+  "NYI": {
+    "list_id": "817947649055879169",
+    "list_name": "NYI"
+  },
+  "NYR": {
+    "list_id": "817948500788998144",
+    "list_name": "NYR"
+  },
+  "OTT": {
+    "list_id": "817949244673978369",
+    "list_name": "OTT"
+  },
+  "PHI": {
+    "list_id": "817949826663018497",
+    "list_name": "PHI"
+  },
+  "PIT": {
+    "list_id": "817950430118510592",
+    "list_name": "PIT"
+  },
+  "SEA": {
+    "list_id": "1445416926591737856",
+    "list_name": "SEA"
+  },
+  "SJ": {
+    "list_id": "817950893190549504",
+    "list_name": "SJ"
+  },
+  "STL": {
+    "list_id": "817952348429578240",
+    "list_name": "STL"
+  },
+  "TB": {
+    "list_id": "817952909669396480",
+    "list_name": "TB"
+  },
+  "TOR": {
+    "list_id": "817953592585945088",
+    "list_name": "TOR"
+  },
+  "UTA": {
+    "list_id": "817913747943686145",
+    "list_name": "UTA"
+  },
+  "VAN": {
+    "list_id": "817954676998017025",
+    "list_name": "VAN"
+  },
+  "VGK": {
+    "list_id": "975452856596779010",
+    "list_name": "VGK"
+  },
+  "WPG": {
+    "list_id": "817955643353137153",
+    "list_name": "WPG"
+  },
+  "WSH": {
+    "list_id": "817955113658707968",
+    "list_name": "WSH"
+  }
+}
