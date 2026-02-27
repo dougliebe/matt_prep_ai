@@ -25,7 +25,7 @@ SELECTORS = {
 LIST_URL_TEMPLATE = "https://x.com/i/lists/{list_id}"
 
 # Delay between lists (seconds) for rate-limit safety
-DELAY_BETWEEN_LISTS = 8
+DELAY_BETWEEN_LISTS = 4
 
 # Max scroll attempts when loading more tweets
 MAX_SCROLL_ATTEMPTS = 50
@@ -40,6 +40,7 @@ def run_browser_scraper(
     list_ids_by_team: dict[str, str],
     max_tweets_per_list: int,
     since: datetime | None = None,
+    until: datetime | None = None,
     delay_between_lists: float = DELAY_BETWEEN_LISTS,
     debug: bool = False,
 ) -> dict[str, list[dict[str, Any]]]:
@@ -71,6 +72,7 @@ def run_browser_scraper(
                 list_ids_by_team,
                 max_tweets_per_list,
                 since=since,
+                until=until,
                 delay_between_lists=delay_between_lists,
                 debug=debug,
             )
@@ -168,6 +170,8 @@ def scrape_list_tweets(
     list_id: str,
     max_tweets: int,
     since: datetime | None = None,
+    until: datetime | None = None,
+    list_label: str | None = None,
     debug: bool = False,
 ) -> list[dict[str, Any]]:
     """
@@ -179,7 +183,7 @@ def scrape_list_tweets(
     page.goto(url, wait_until="domcontentloaded", timeout=60000)
 
     # Wait for tweets or login wall
-    page.wait_for_timeout(3000)  # Let React render
+    page.wait_for_timeout(5000)  # Let React render and first tweets populate
     tweet_selector = None
     for sel in TWEET_CONTAINER_SELECTORS:
         try:
@@ -203,6 +207,10 @@ def scrape_list_tweets(
 
     if debug:
         print(f"Debug: using selector {tweet_selector}, found {page.locator(tweet_selector).count()} articles", file=sys.stderr)
+
+    prefix = f"  [{list_label}] " if list_label else "  "
+    if since:
+        print(f"{prefix}Date window: {since.isoformat()} - {until.isoformat() if until else 'now'}", file=sys.stderr)
 
     seen_ids: set[str] = set()
     all_tweets: list[dict[str, Any]] = []
@@ -228,7 +236,8 @@ def scrape_list_tweets(
             if tid:
                 seen_ids.add(tid)
 
-            # Time cutoff: if tweet is older than since, skip and stop scrolling
+            # Time filter: include only if since <= tweet <= until (both UTC).
+            # Stop scrolling when we hit a tweet older than since.
             if since and tweet.get("created_at"):
                 try:
                     dt_str = tweet["created_at"]
@@ -237,8 +246,13 @@ def scrape_list_tweets(
                         if dt.tzinfo is None:
                             dt = dt.replace(tzinfo=timezone.utc)
                         if dt < since:
+                            print(f"{prefix}{dt_str} cutoff (older than window)", file=sys.stderr)
                             hit_cutoff = True
                             break
+                        if until and dt > until:
+                            print(f"{prefix}{dt_str} skipped (too new)", file=sys.stderr)
+                            continue  # Skip tweet (too new, e.g. next day Eastern)
+                        print(f"{prefix}{dt_str} included", file=sys.stderr)
                 except (ValueError, TypeError):
                     pass
 
@@ -252,7 +266,7 @@ def scrape_list_tweets(
 
         # Scroll to load more
         page.evaluate("window.scrollBy(0, window.innerHeight)")
-        page.wait_for_timeout(1500)
+        page.wait_for_timeout(800)
         scroll_attempts += 1
 
         # Check if we got new content
@@ -271,6 +285,7 @@ def fetch_tweets_for_teams(
     list_ids_by_team: dict[str, str],
     max_tweets_per_list: int,
     since: datetime | None = None,
+    until: datetime | None = None,
     delay_between_lists: float = DELAY_BETWEEN_LISTS,
     debug: bool = False,
 ) -> dict[str, list[dict[str, Any]]]:
@@ -286,8 +301,9 @@ def fetch_tweets_for_teams(
             if i > 0:
                 page.wait_for_timeout(int(delay_between_lists * 1000))
             try:
+                print(f"Scraping {team}...", file=sys.stderr)
                 result[team] = scrape_list_tweets(
-                    page, list_id, max_tweets_per_list, since=since, debug=debug
+                    page, list_id, max_tweets_per_list, since=since, until=until, list_label=team, debug=debug
                 )
             except Exception as e:
                 print(f"Warning: failed to scrape list for {team}: {e}", file=sys.stderr)
@@ -304,6 +320,7 @@ def fetch_tweets_for_games_pipelined(
     list_ids_by_team: dict[str, str],
     max_tweets_per_list: int,
     since: datetime | None = None,
+    until: datetime | None = None,
     on_game_ready: Any = None,
     delay_between_lists: float = DELAY_BETWEEN_LISTS,
     debug: bool = False,
@@ -329,8 +346,9 @@ def fetch_tweets_for_games_pipelined(
                 list_id = list_ids_by_team.get(away)
                 if list_id:
                     try:
+                        print(f"Scraping {away}...", file=sys.stderr)
                         tweets_cache[away] = scrape_list_tweets(
-                            page, list_id, max_tweets_per_list, since=since, debug=debug
+                            page, list_id, max_tweets_per_list, since=since, until=until, list_label=away, debug=debug
                         )
                     except Exception as e:
                         print(f"Warning: failed to scrape list for {away}: {e}", file=sys.stderr)
@@ -344,8 +362,9 @@ def fetch_tweets_for_games_pipelined(
                 list_id = list_ids_by_team.get(home)
                 if list_id:
                     try:
+                        print(f"Scraping {home}...", file=sys.stderr)
                         tweets_cache[home] = scrape_list_tweets(
-                            page, list_id, max_tweets_per_list, since=since, debug=debug
+                            page, list_id, max_tweets_per_list, since=since, until=until, list_label=home, debug=debug
                         )
                     except Exception as e:
                         print(f"Warning: failed to scrape list for {home}: {e}", file=sys.stderr)
@@ -365,6 +384,7 @@ def run_browser_scraper_pipelined(
     list_ids_by_team: dict[str, str],
     max_tweets_per_list: int,
     since: datetime | None = None,
+    until: datetime | None = None,
     on_game_ready: Any = None,
     delay_between_lists: float = DELAY_BETWEEN_LISTS,
     debug: bool = False,
@@ -395,6 +415,7 @@ def run_browser_scraper_pipelined(
                 list_ids_by_team,
                 max_tweets_per_list,
                 since=since,
+                until=until,
                 on_game_ready=on_game_ready,
                 delay_between_lists=delay_between_lists,
                 debug=debug,

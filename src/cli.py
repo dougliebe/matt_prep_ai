@@ -4,7 +4,8 @@ import argparse
 import json
 import sys
 from concurrent.futures import Future, ThreadPoolExecutor
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timezone
+from zoneinfo import ZoneInfo
 from pathlib import Path
 
 from src.config import (
@@ -273,9 +274,11 @@ def main() -> int:
         if len(list_ids_game) < 2:
             print(f"Missing list IDs for {away} or {home}", file=sys.stderr)
             return 1
-        since_game = datetime.combine(target_date, datetime.min.time()).replace(
-            tzinfo=timezone.utc
-        )
+        ET = ZoneInfo("America/New_York")
+        since_et = datetime.combine(target_date, time.min, tzinfo=ET)
+        until_et = datetime.combine(target_date, time.max, tzinfo=ET)
+        since_game = since_et.astimezone(timezone.utc)
+        until_game = until_et.astimezone(timezone.utc)
         headless = args.headless or get_browser_headless()
         user_data_dir = get_browser_user_data_dir()
         max_tweets = get_max_tweets_per_list()
@@ -286,6 +289,7 @@ def main() -> int:
             list_ids_by_team=list_ids_game,
             max_tweets_per_list=max_tweets,
             since=since_game,
+            until=until_game,
             debug=args.debug,
         )
         away_tweets = tweets_by_team.get(away, [])
@@ -320,18 +324,24 @@ def main() -> int:
         if lid:
             list_ids[t] = lid
 
-    # Cutoff: tweets older than this are ignored; stop scrolling when we hit one.
-    # Use start of the game's calendar day (e.g. Feb 26 → tweets from Feb 26 only).
+    # Cutoff: tweets older than since are ignored; stop scrolling when we hit one.
+    # Tweets newer than until are skipped. Date is interpreted as Eastern Time.
+    ET = ZoneInfo("America/New_York")
     if args.since:
         try:
             since = datetime.fromisoformat(args.since.replace("Z", "+00:00"))
             if since.tzinfo is None:
                 since = since.replace(tzinfo=timezone.utc)
+            until = None  # No upper bound when using explicit --since
         except ValueError:
             print("Invalid --since format; use ISO 8601 (e.g. 2025-02-25T12:00:00Z)", file=sys.stderr)
             return 1
     else:
-        since = datetime.combine(target_date, datetime.min.time()).replace(tzinfo=timezone.utc)
+        # Target date = calendar day in Eastern Time
+        since_et = datetime.combine(target_date, time.min, tzinfo=ET)
+        until_et = datetime.combine(target_date, time.max, tzinfo=ET)
+        since = since_et.astimezone(timezone.utc)
+        until = until_et.astimezone(timezone.utc)
 
     # Fetch tweets per team via browser scraper (sequential for rate-limit safety)
     teams_list = sorted(list_ids.keys())
@@ -347,11 +357,13 @@ def main() -> int:
     if args.dry_run:
         list_ids_to_scrape = dict(list(list_ids.items())[:1])
         since_for_scrape = None
+        until_for_scrape = None
         max_tweets_for_scrape = 15
         print(f"Dry run: scraping first team only ({list(list_ids_to_scrape.keys())[0]}), max 15 tweets", file=sys.stderr)
     else:
         list_ids_to_scrape = list_ids
         since_for_scrape = since
+        until_for_scrape = until
         max_tweets_for_scrape = max_tweets
 
     if args.dry_run:
@@ -361,6 +373,7 @@ def main() -> int:
             list_ids_by_team=list_ids_to_scrape,
             max_tweets_per_list=max_tweets_for_scrape,
             since=since_for_scrape,
+            until=until_for_scrape,
             debug=args.debug,
         )
         for team in list_ids:
@@ -397,6 +410,7 @@ def main() -> int:
                 list_ids_by_team=list_ids,
                 max_tweets_per_list=max_tweets_for_scrape,
                 since=since_for_scrape,
+                until=until_for_scrape,
                 on_game_ready=on_game_ready,
                 debug=args.debug,
             )
