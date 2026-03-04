@@ -4,7 +4,28 @@ Parses NHL beat writer tweets for lineup information (starting goalie, forward l
 
 ---
 
-## Installation
+## Quick Start (Easy Launcher)
+
+For a simpler setup, use the launcher script. It will guide you through setup and provide a menu.
+
+**Mac/Linux:**
+```bash
+./Run_NHL_Lineup_Bot.sh
+```
+If you get "permission denied", run `chmod +x Run_NHL_Lineup_Bot.sh` first, then try again.
+
+**Windows:**
+Double-click `Run_NHL_Lineup_Bot.bat` or run it from Command Prompt.
+
+The launcher will:
+- Create `.env` from template and prompt you to add your OpenAI API key (first run only)
+- Create a virtual environment and install dependencies
+- Install the Playwright browser if needed
+- Offer a menu: Full run, Dry run (X login), LLM only, or Show games
+
+---
+
+## Installation (Manual)
 
 ### Prerequisites
 
@@ -225,6 +246,8 @@ The main output is **plain text** with lineup info per game, for example:
 
 | Path | Description |
 |------|-------------|
+| `Run_NHL_Lineup_Bot.bat` | Windows launcher script. |
+| `Run_NHL_Lineup_Bot.sh` | Mac/Linux launcher script. |
 | `scraped/{game_id}.txt` | Raw tweets per game (created during full run or `--game`). |
 | `dry_run_scraped_{date}.txt` | Raw tweets from `--dry-run` (first team only). |
 | `lists_mapped.json` | Maps NHL team abbreviations to X list IDs. |
@@ -245,3 +268,5 @@ The main output is **plain text** with lineup info per game, for example:
 **Missing list for a team** – Ensure `lists_mapped.json` has a `list_id` for that team’s abbreviation.
 
 **"python" not found** – On Windows, try `py` instead of `python` (e.g. `py -m src.cli 2025-02-26`).
+
+**"permission denied" on Mac/Linux** – Make the launcher executable: `chmod +x Run_NHL_Lineup_Bot.sh`
