@@ -1,5 +1,6 @@
 .env
 .env.*
+!.env.example
 .browser_profile/
 dry_run_scraped_*.txt
 scraped/
