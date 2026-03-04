@@ -81,7 +81,7 @@ if %ERRORLEVEL% neq 0 (
 REM Install Playwright browser if needed
 python -c "from playwright.sync_api import sync_playwright; sync_playwright().start().chromium.launch()" 2>nul
 if %ERRORLEVEL% neq 0 (
-    echo Installing Playwright browser (Chromium)...
+    echo Installing Playwright browser - Chromium
     playwright install chromium
 )
 echo.
